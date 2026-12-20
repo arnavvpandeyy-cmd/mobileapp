@@ -127,7 +127,8 @@ describe('Phase 1: appointments, OPD consultation and patient app', () => {
     });
 
     it('doctor leave blocks new bookings for that day', async () => {
-      const leaveDate = nextOpdDate(3);
+      // A day no other test books doc-gupta on (they use 1-8 days ahead), so skipping Sunday never makes them collide.
+      const leaveDate = nextOpdDate(14);
       const leave = await request(app).post('/api/v1/appointments/schedules/doc-gupta/leave').set(auth(adminToken)).send({ date: leaveDate, reason: 'Conference' });
       expect(leave.status).toBe(201);
       const avail = await request(app).get(`/api/v1/appointments/availability?doctorId=doc-gupta&date=${leaveDate}`).set(auth(deskToken));

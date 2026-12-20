@@ -213,12 +213,10 @@ describe('Phase 11: multi-hospital isolation', () => {
 
   describe('Staff choose a hospital', () => {
     it('a doctor at two hospitals sees both and can sign in to either', async () => {
+      // The demo doctor has no membership rows (works at the home hospital implicitly). Adding the
+      // first membership elsewhere must keep the home hospital, as the default.
+      await prisma.userHospital.deleteMany({ where: { userId: 'usr_doctor_sharma' } });
       await request(app).post(`/api/v1/admin/hospitals/${B}/members`).set(auth(superToken)).send({ userId: 'usr_doctor_sharma' });
-      await prisma.userHospital.upsert({
-        where: { userId_hospitalId: { userId: 'usr_doctor_sharma', hospitalId: A } },
-        update: { isDefault: true },
-        create: { userId: 'usr_doctor_sharma', hospitalId: A, isDefault: true },
-      });
       const plain = await request(app).post('/api/v1/auth/login').send({ usernameOrEmail: 'dr.sharma', password: 'Hospital@123' });
       expect(plain.status).toBe(200);
       expect(plain.body.data.hospital.id).toBe(A);
@@ -231,6 +229,23 @@ describe('Phase 11: multi-hospital isolation', () => {
 
       const notMember = await request(app).post('/api/v1/auth/login').send({ usernameOrEmail: 'dr.sharma', password: 'Hospital@123', hospitalId: C });
       expect(notMember.status).toBe(403);
+    });
+
+    it('a doctor profile from another hospital is simply absent there, not an error', async () => {
+      const atB = await request(app).post('/api/v1/auth/login').send({ usernameOrEmail: 'dr.sharma', password: 'Hospital@123', hospitalId: B });
+      const t = atB.body.data.tokens.accessToken;
+      const mine = await request(app).get('/api/v1/appointments/my-doctor-profile').set(auth(t));
+      expect(mine.status).toBe(200);
+      expect(mine.body.data).toBeNull();
+      const doctors = await request(app).get('/api/v1/appointments/doctors').set(auth(t));
+      expect(doctors.status).toBe(200);
+      expect(doctors.body.data).toEqual([]);
+      // Database layer directly: profiles follow their department's hospital.
+      expect(await runWithHospital(B, () => prisma.doctorProfile.count())).toBe(0);
+      expect(await runWithHospital(A, () => prisma.doctorProfile.count())).toBeGreaterThan(0);
+      const atA = await request(app).post('/api/v1/auth/login').send({ usernameOrEmail: 'dr.sharma', password: 'Hospital@123', hospitalId: A });
+      const home = await request(app).get('/api/v1/appointments/my-doctor-profile').set(auth(atA.body.data.tokens.accessToken));
+      expect(home.body.data?.departmentName).toBeTruthy();
     });
 
     it('cannot switch into a hospital they are not a member of', async () => {

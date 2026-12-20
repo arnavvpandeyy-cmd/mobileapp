@@ -174,11 +174,16 @@ export const hospitalsService = {
   /** Gives a staff member access to this hospital (a doctor working at two hospitals has two rows). */
   async addMember(auth: AuthContext, id: string, input: { userId: string; isDefault?: boolean }) {
     assertCanManage(auth, id);
-    const user = await prisma.user.findUnique({ where: { id: input.userId }, select: { id: true, userRoles: { select: { role: { select: { code: true } } } } } });
+    const user = await prisma.user.findUnique({ where: { id: input.userId }, select: { id: true, organizationId: true, userRoles: { select: { role: { select: { code: true } } } } } });
     if (!user) throw new NotFoundError('User not found');
     if (user.userRoles.every((r) => r.role.code === SYSTEM_ROLES.PATIENT)) throw new ConflictError('Patient app accounts are not hospital staff');
     await runAsSystem(async () => {
       await prisma.$transaction(async (tx) => {
+        // A user with no membership rows works at their home hospital implicitly. Their first explicit
+        // membership elsewhere must not take that away, so the home hospital becomes a row too (and stays default).
+        if (user.organizationId && user.organizationId !== id && (await tx.userHospital.count({ where: { userId: input.userId } })) === 0) {
+          await tx.userHospital.create({ data: { userId: input.userId, hospitalId: user.organizationId, isDefault: !input.isDefault } });
+        }
         if (input.isDefault) await tx.userHospital.updateMany({ where: { userId: input.userId }, data: { isDefault: false } });
         await tx.userHospital.upsert({
           where: { userId_hospitalId: { userId: input.userId, hospitalId: id } },

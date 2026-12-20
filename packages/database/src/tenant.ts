@@ -81,6 +81,20 @@ for (const m of Prisma.dmmf.datamodel.models) {
 /** Model names that are isolated per hospital. */
 export const TENANT_MODELS: ReadonlySet<string> = tenantModels;
 
+/**
+ * Shared tables (no hospitalId of their own) whose rows still belong to one hospital through a required
+ * link to a hospital-owned row, e.g. a doctor's profile through its department. They are filtered by that
+ * link, so a profile from another hospital is simply not there, instead of coming back with its
+ * department hidden by row-level security (which Prisma reports as an inconsistent query result).
+ */
+const scopedVia = new Map<string, string>();
+for (const m of Prisma.dmmf.datamodel.models) {
+  if (tenantModels.has(m.name) || NOT_TENANT.has(m.name)) continue;
+  const link = m.fields.find((f) => f.kind === 'object' && f.isRequired && !f.isList && (f.relationFromFields?.length ?? 0) > 0 && tenantModels.has(f.type));
+  if (link) scopedVia.set(m.name, link.name);
+}
+export const SCOPED_VIA: ReadonlyMap<string, string> = scopedVia;
+
 export class CrossHospitalWriteError extends Error {
   constructor(model: string, attempted: unknown, current: string) {
     super(`Refused to write ${model} for hospital ${String(attempted)} while working in hospital ${current}`);
@@ -140,6 +154,12 @@ export function scopeArgs(model: string, operation: string, args: Data | undefin
   const tenant = tenantModels.has(model);
   if (tenant && current && SCOPED_WHERE.has(operation)) {
     a.where = { ...((a.where as Data) ?? {}), hospitalId: current };
+  }
+  const via = scopedVia.get(model);
+  if (via && current && SCOPED_WHERE.has(operation)) {
+    const where = (a.where as Data) ?? {};
+    const and = where.AND === undefined ? [] : Array.isArray(where.AND) ? where.AND : [where.AND];
+    a.where = { ...where, AND: [...and, { [via]: { is: { hospitalId: current } } }] };
   }
   switch (operation) {
     case 'create':
